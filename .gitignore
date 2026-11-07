@@ -1,0 +1,4 @@
+*.apk
+*.bak
+*.bak-*
+.DS_Store
