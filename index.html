@@ -2333,16 +2333,20 @@
       a = (a || "").trim(); b = (b || "").trim();
       return npClean(a && b ? a + " - " + b : (a || b), st);
     }
+    // ---- Web now-playing (v2.14). Only sources a browser may read (CORS-allowed), verified Nov 2026. ----
+    const KAN_TRACK = "https://www.kan.org.il/api/arc-cloud/get-live-track-data?channelId=";
+    // Kan EPG channel ids (same as the Android app): bet 8, gimel 9, 88 4, tarbut 7, moreshet 11, music 5, Kan 11 TV 1.
+    const KAN_CH = { "kan-bet": 8, "kan-gimel": 9, "kan-88": 4, "kan-tarbut": 7, "kan-moreshet": 11, "kan-music": 5, "kan11": 1 };
+    function kanTrack(j, st) {
+      if (!j) return "";
+      if (j.endTime && Date.now() > Date.parse(j.endTime) + 90000) return "";
+      return npJoin((j.artists || []).join(", "), j.title, st)
+        || npProg(j.programData && j.programData.programName, j.programData && j.programData.programBroadcaster, st);
+    }
     const WEB_NP = {
-      "kan-88": { url: "https://www.kan.org.il/api/arc-cloud/get-live-track-data?channelId=4", parse: (j, st) =>
-        ((j && j.endTime && Date.now() > Date.parse(j.endTime) + 90000) ? "" : npJoin((j.artists || []).join(", "), j.title, st))
-          || npProg(j && j.programData && j.programData.programName, j && j.programData && j.programData.programBroadcaster, st) },
-      "kan-gimel": { url: "https://www.kan.org.il/api/arc-cloud/get-live-track-data?channelId=9", parse: (j, st) =>
-        ((j && j.endTime && Date.now() > Date.parse(j.endTime) + 90000) ? "" : npJoin((j.artists || []).join(", "), j.title, st))
-          || npProg(j && j.programData && j.programData.programName, j && j.programData && j.programData.programBroadcaster, st) },
-      "kan-music": { url: "https://www.kan.org.il/api/arc-cloud/get-live-track-data?channelId=5", parse: (j, st) =>
-        ((j && j.endTime && Date.now() > Date.parse(j.endTime) + 90000) ? "" : npJoin((j.artists || []).join(", "), j.title, st))
-          || npProg(j && j.programData && j.programData.programName, j && j.programData && j.programData.programBroadcaster, st) },
+      "kan-88": { url: KAN_TRACK + "4", parse: kanTrack },
+      "kan-gimel": { url: KAN_TRACK + "9", parse: kanTrack },
+      "kan-music": { url: KAN_TRACK + "5", parse: kanTrack },
       "kol-hai-music": { url: "https://www.kcm.fm/Home/LiveJ/1", parse: (j, st) => {
         const it = j && j.item; if (!it || !it.playing) return "";
         // playing_date is Israel local time; ignore if older than 20 minutes (live show).
@@ -2372,22 +2376,147 @@
       const out = npJoin(a, t, st);
       return /^(live|on air)$/i.test(out) ? "" : out;
     }
+
+    // Kan programme guide: kan.org.il/live embeds liveSchedule.push({...}) for every channel (CORS *).
+    // The page is ~600 KB, so it is fetched at most every 20 minutes and shared by all Kan stations.
+    const KAN_LIVE_PAGE = "https://www.kan.org.il/live/?stationId=4483";
+    let kanSched = { at: 0, data: null, busy: null };
+    function kanParseSchedule(html) {
+      const out = {};
+      const marker = "liveSchedule.push(";
+      let from = 0;
+      while ((from = html.indexOf(marker, from)) >= 0) {
+        from += marker.length;
+        // find the matching closing brace, skipping strings
+        let depth = 0, inStr = false, esc = false, end = -1;
+        for (let i = from; i < html.length && i < from + 400000; i++) {
+          const c = html[i];
+          if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+          if (c === '"') inStr = true;
+          else if (c === "{") depth++;
+          else if (c === "}") { depth--; if (depth === 0) { end = i + 1; break; } }
+        }
+        if (end < 0) continue;
+        try {
+          const o = JSON.parse(html.slice(from, end));
+          const ch = Number(o.ChannelId);
+          if (ch && Array.isArray(o.SchedulelItems)) out[ch] = o.SchedulelItems;
+        } catch (_) {}
+        from = end;
+      }
+      return out;
+    }
+    async function kanProgramme(ch, st) {
+      if (!kanSched.data || Date.now() - kanSched.at > 20 * 60000) {
+        if (!kanSched.busy) {
+          kanSched.busy = fetch(KAN_LIVE_PAGE, { cache: "no-store" }).then(r => r.text()).then(html => {
+            const d = kanParseSchedule(html);
+            if (Object.keys(d).length) kanSched = { at: Date.now(), data: d, busy: null };
+            else kanSched.busy = null;
+          }).catch(() => { kanSched.busy = null; kanSched.at = Date.now() - 15 * 60000; }); // retry in ~5 min
+        }
+        await kanSched.busy;
+      }
+      const items = kanSched.data && kanSched.data[ch];
+      if (!items) return "";
+      const now = Date.now() / 1000;
+      const it = items.find(x => x.StartTime <= now && now < x.EndTime);
+      if (!it) return "";
+      return npProg((it.ProgramName || "").trim() || it.EpisodeName, it.ProgramBroadcaster, st);
+    }
+
+    // ICY in-stream metadata, read by the browser itself. Only streams whose server allows CORS with the
+    // Icy-MetaData request header work; others fail once and are skipped for the session.
+    const icyBlocked = new Set();
+    const ICY_MAX_BYTES = 200000;
+    function icyDecode(bytes) {
+      try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch (_) {}
+      for (const enc of ["windows-1255", "iso-8859-8"]) {
+        try { return new TextDecoder(enc).decode(bytes); } catch (_) {}
+      }
+      return "";
+    }
+    function icyTitleFromBlock(bytes) {
+      // block looks like: StreamTitle='Artist - Title';StreamUrl='';  (zero padded)
+      const s = new TextDecoder("latin1").decode(bytes);
+      const i = s.indexOf("StreamTitle='");
+      if (i < 0) return null;
+      let j = s.indexOf("';", i + 13);
+      if (j < 0) j = s.lastIndexOf("'");
+      if (j <= i + 13) return "";
+      return icyDecode(bytes.slice(i + 13, j));
+    }
+    function icyClean(t, st) {
+      t = String(t || "").replace(/^\s*\d{1,2}:\d{2}\s+/, "").replace(/\t+/g, " - ");
+      if (/^(cdn|streaming|powered)\b|multix/i.test(t)) return "";
+      return npClean(t, st);
+    }
+    function icyEligible(st) {
+      const u = st && st.streamUrl;
+      if (!u || !/^https:/i.test(u)) return false; // http streams = mixed content on https pages
+      return !/m3u8|livehls|mpegurl|\/hls\//i.test(u);
+    }
+    async function icyRead(url) {
+      const ac = new AbortController();
+      const to = setTimeout(() => ac.abort(), 12000);
+      try {
+        const r = await fetch(url, { headers: { "Icy-MetaData": "1" }, cache: "no-store", signal: ac.signal });
+        if (!r.ok || !r.body) return null;
+        const metaint = parseInt(r.headers.get("icy-metaint") || "", 10); // readable only if the server exposes it
+        const reader = r.body.getReader();
+        let buf = new Uint8Array(0);
+        while (buf.length < ICY_MAX_BYTES) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          const n = new Uint8Array(buf.length + value.length); n.set(buf); n.set(value, buf.length); buf = n;
+          if (metaint > 0 && buf.length > metaint) {
+            const len = buf[metaint] * 16;
+            if (len === 0) return "";                       // no title in this block
+            if (buf.length >= metaint + 1 + len) return icyTitleFromBlock(buf.slice(metaint + 1, metaint + 1 + len)) || "";
+          } else if (!(metaint > 0)) {
+            const k = new TextDecoder("latin1").decode(buf).indexOf("StreamTitle='");
+            if (k >= 0) {
+              const end = new TextDecoder("latin1").decode(buf.slice(k)).indexOf("';");
+              if (end > 0) return icyTitleFromBlock(buf.slice(k, k + end + 2));
+            }
+          }
+        }
+        return null;
+      } finally {
+        clearTimeout(to);
+        ac.abort(); // never keep a second copy of the radio stream running
+      }
+    }
+
     let webNpBusy = false;
     async function webNowPlayingTick() {
       if (useNativePlayback() || webNpBusy) return;
+      if (typeof podCurrent !== "undefined" && podCurrent) return; // podcast mode: keep the episode title
       const id = currentId;
-      const src = id && WEB_NP[id];
-      if (!src || !isPlaying) { if (!id || !src) setSong(""); return; }
+      const st = id && findStation(id);
+      if (!id || !st) { setSong(""); return; }
+      if (!isPlaying) return;
       webNpBusy = true;
       try {
-        const r = await fetch(src.url, { cache: "no-store" });
-        const txt = await r.text();
         let song = "";
-        if (src.xml) song = src.parse(txt, findStation(id));
-        else { const j = JSON.parse(txt.trim() || "null"); song = j ? src.parse(j, findStation(id)) : ""; }
-        if (currentId === id) setSong(song);
-      } catch (_) {
-        // network / CORS hiccup: keep the last value
+        const src = WEB_NP[id];
+        if (src) {
+          try {
+            const r = await fetch(src.url, { cache: "no-store" });
+            const txt = r.status === 204 ? "" : await r.text();
+            if (src.xml) song = src.parse(txt, st);
+            else { const j = txt.trim() ? JSON.parse(txt) : null; song = j ? src.parse(j, st) : ""; }
+          } catch (_) { song = null; }
+        }
+        if (!song && KAN_CH[id]) song = await kanProgramme(KAN_CH[id], st);
+        if (!song && !src && !KAN_CH[id] && icyEligible(st) && !icyBlocked.has(id)) {
+          try {
+            const t = await icyRead(st.streamUrl);
+            song = t == null ? "" : icyClean(t, st);
+          } catch (_) { icyBlocked.add(id); song = ""; }
+        }
+        if (song === null) return; // source hiccup: keep the last value
+        if (currentId === id && !(typeof podCurrent !== "undefined" && podCurrent)) setSong(song);
       } finally {
         webNpBusy = false;
       }
