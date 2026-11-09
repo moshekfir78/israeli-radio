@@ -754,6 +754,25 @@
     }
 
 
+    /* ---- v2.14 Sketches ---- */
+    .sk-view { display: none; }
+    .sk-view.open { display: block; }
+    .sk-folders { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-top: 12px; }
+    .sk-folder { text-align: right; padding: 14px; border-radius: 14px; border: 1px solid var(--border); background: #fff; font: inherit; cursor: pointer; }
+    .sk-folder strong { display: block; font-size: 1rem; }
+    .sk-folder span { color: var(--muted); font-size: .85rem; }
+    .sk-list { list-style: none; padding: 0; margin: 12px 0; }
+    .sk-list li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border); cursor: pointer; }
+    .sk-list li.playing { background: #FFF4EF; font-weight: 700; }
+    .sk-list .sk-t { flex: 1; }
+    .sk-list .sk-d { color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
+    .sk-back { margin: 8px 0; }
+    .sk-now { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 14px; background: #fff; border: 1px solid var(--border); margin: 10px 0; }
+    .sk-now-text { flex: 1; display: flex; flex-direction: column; }
+    .sk-now-text span { color: var(--muted); font-size: .85rem; }
+    .sk-player { margin: 10px 0; aspect-ratio: 16/9; max-width: 640px; }
+    .sk-player iframe { width: 100%; height: 100%; border: 0; border-radius: 12px; }
+
     /* ---- v2.12 Podcasts ---- */
     .podcasts-view { display: none; }
     .podcasts-view.open { display: block; }
@@ -868,6 +887,7 @@
         <button type="button" data-tab="favorites" role="tab" aria-selected="false">♥ מועדפים</button>
         <button type="button" data-tab="custom" role="tab" aria-selected="false">שלי</button>
         <button type="button" data-tab="podcasts" role="tab" aria-selected="false">🎙 פודקאסטים</button>
+        <button type="button" data-tab="sketches" role="tab" aria-selected="false">🎭 מערכונים</button>
       </div>
       <div class="toolbar-actions">
         <button type="button" class="btn-ghost" id="btn-devices" title="בלוטות׳, רמקולים ופלט אודיו">📡 התקנים</button>
@@ -936,6 +956,14 @@
       </div>
 
       <div id="pod-episodes" hidden></div>
+    </section>
+    <section class="sk-view" id="sketches-view" aria-label="מערכונים">
+      <div id="sk-now" class="sk-now" hidden>
+        <div class="sk-now-text"><strong id="sk-now-title"></strong><span id="sk-now-artist"></span></div>
+        <button type="button" class="pod-btn primary" id="sk-toggle">השהה</button>
+      </div>
+      <div id="sk-player" class="sk-player" hidden></div>
+      <div id="sk-main"></div>
     </section>
     <div class="cats" id="cats" role="tablist" aria-label="נושאים"></div>
     <p class="meta-line" id="count-line"></p>
@@ -1168,6 +1196,8 @@
         np.addListener("state", (s) => {
           if (!s) return;
           if (s.episode || (s.stationId && String(s.stationId).startsWith("ep/"))) { podOnNativeState(s); return; }
+          if (s.stationId && String(s.stationId).startsWith("skt:")) { skOnNativeState(s); return; }
+          if (skCurrent && s.playing) { skCurrent = null; skPlaying = false; skNowUpdate(); }
           if (podCurrent && s.playing) podStop(); // a station was started (e.g. from the car)
           if (podCurrent) return;
           if (s.stationId) currentId = s.stationId;
@@ -1941,6 +1971,9 @@
     }
 
     function render() {
+      if (tab === "sketches") { showPodcastView(false); showSketchView(true); hideStationParts(true); renderSketches(); return; }
+      showSketchView(false);
+      hideStationParts(false);
       if (tab === "podcasts") { showPodcastView(true); renderPodcasts(); return; }
       showPodcastView(false);
       const list = filteredStations();
@@ -3755,6 +3788,135 @@
     window.__podcastTest = { podParseXml, podParseImport, podNormUrl, podSubscribe, podUnsubscribe, getPodLib, podExportText, podImport, podResumeMs, podSavePos, PODCAST_CATALOG,
       podScore, podRecommend, getPodPrefs, setPodPrefs, podJoinHe, POD_TOPICS };
     // ===================== end v2.12 Podcasts =====================
+
+    // ===================== v2.14 Sketches =====================
+    const SK_URLS = ["sketches.json", "https://moshekfir78.github.io/shiurim-app/data/sketches.json"];
+    let SK = null, skFolder = null, skCurrent = null, skPlaying = false, skLoading = false;
+    const skView = document.getElementById("sketches-view");
+    const skMain = document.getElementById("sk-main");
+    function hideStationParts(on) {
+      ["cats", "count-line", "stations-grid"].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = on ? "none" : ""; });
+      const em = document.getElementById("empty-state"); if (on && em) em.hidden = true;
+      document.querySelectorAll("#btn-restore, #btn-add").forEach(b => { b.style.display = on ? "none" : ""; });
+    }
+    function showSketchView(on) {
+      skView.classList.toggle("open", on);
+      if (on) searchInput.placeholder = "חיפוש מערכון...";
+      else if (tab !== "podcasts") searchInput.placeholder = "חיפוש תחנה...";
+    }
+    async function skLoad() {
+      if (SK || skLoading) return;
+      skLoading = true;
+      for (const u of SK_URLS) {
+        try {
+          const r = await fetch(u, { cache: "no-cache" });
+          if (!r.ok) continue;
+          const j = await r.json();
+          if (j && Array.isArray(j.items) && j.items.length) { SK = j; break; }
+        } catch (_) {}
+      }
+      skLoading = false;
+      if (tab === "sketches") renderSketches();
+    }
+    function skFmt(sec) { if (!sec) return ""; const m = Math.floor(sec / 60), s = sec % 60; return m + ":" + String(s).padStart(2, "0"); }
+    function skItems(fid) { return SK ? SK.items.filter(i => i.folder === fid) : []; }
+    function skFolderTitle(fid) { const f = SK && SK.folders.find(x => x.id === fid); return f ? f.title : ""; }
+    function skList(items, showFolder) {
+      const ul = document.createElement("ul"); ul.className = "sk-list";
+      items.forEach(it => {
+        const li = document.createElement("li");
+        if (skCurrent && skCurrent.id === it.id) li.classList.add("playing");
+        const t = document.createElement("span"); t.className = "sk-t";
+        t.textContent = (skCurrent && skCurrent.id === it.id && skPlaying ? "▶ " : "") + it.title + (showFolder ? " · " + skFolderTitle(it.folder) : "");
+        const d = document.createElement("span"); d.className = "sk-d"; d.textContent = skFmt(it.duration);
+        li.append(t, d);
+        li.addEventListener("click", () => skPlay(it));
+        ul.appendChild(li);
+      });
+      return ul;
+    }
+    function renderSketches() {
+      skNowUpdate();
+      if (!SK) { skMain.innerHTML = '<p class="pod-msg">' + (skLoading ? "טוען מערכונים..." : "טוען מערכונים...") + "</p>"; skLoad(); return; }
+      skMain.innerHTML = "";
+      const q = (query || "").trim();
+      if (q) {
+        const res = SK.items.filter(i => i.title.includes(q) || skFolderTitle(i.folder).includes(q)).slice(0, 200);
+        const h = document.createElement("p"); h.className = "pod-msg"; h.textContent = res.length ? `נמצאו ${res.length} מערכונים` : "לא נמצאו מערכונים";
+        skMain.append(h, skList(res, true));
+        return;
+      }
+      if (skFolder) {
+        const back = document.createElement("button"); back.type = "button"; back.className = "pod-btn sk-back"; back.textContent = "→ חזרה לכל המערכונים";
+        back.addEventListener("click", () => { skFolder = null; renderSketches(); });
+        const h = document.createElement("h2"); h.className = "cat-heading"; h.textContent = skFolderTitle(skFolder);
+        skMain.append(back, h, skList(skItems(skFolder), false));
+        return;
+      }
+      const hint = document.createElement("p"); hint.className = "pod-hint";
+      hint.textContent = "המערכונים מתנגנים כשמע בלבד, גם כשהמסך כבוי וגם ברכב (Android Auto, תחת \"מערכונים\").";
+      const grid = document.createElement("div"); grid.className = "sk-folders";
+      SK.folders.forEach(f => {
+        const n = skItems(f.id).length; if (!n) return;
+        const b = document.createElement("button"); b.type = "button"; b.className = "sk-folder";
+        const s = document.createElement("strong"); s.textContent = f.title;
+        const c = document.createElement("span"); c.textContent = n + " מערכונים";
+        b.append(s, c);
+        b.addEventListener("click", () => { skFolder = f.id; renderSketches(); window.scrollTo({ top: 0 }); });
+        grid.appendChild(b);
+      });
+      skMain.append(hint, grid);
+    }
+    async function skPlay(it) {
+      skCurrent = it;
+      if (useNativePlayback()) {
+        try {
+          if (podCurrent) podStop();
+          stopMedia();
+          const st = await nativePlayer().playSketch({ videoId: it.id });
+          skPlaying = !st || st.playing !== false;
+        } catch (e) {
+          skPlaying = false;
+          setStatus("לא הצלחנו לנגן את המערכון", true);
+        }
+      } else {
+        // Website: play the YouTube video inline.
+        stopMedia();
+        const box = document.getElementById("sk-player");
+        box.hidden = false;
+        box.innerHTML = "";
+        const f = document.createElement("iframe");
+        f.allow = "autoplay; encrypted-media; picture-in-picture";
+        f.src = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(it.id) + "?autoplay=1&rel=0";
+        box.appendChild(f);
+        skPlaying = true;
+      }
+      renderSketches();
+    }
+    function skNowUpdate() {
+      const box = document.getElementById("sk-now");
+      if (!box) return;
+      if (!skCurrent || !useNativePlayback()) { box.hidden = true; return; }
+      box.hidden = false;
+      document.getElementById("sk-now-title").textContent = skCurrent.title;
+      document.getElementById("sk-now-artist").textContent = skFolderTitle(skCurrent.folder);
+      document.getElementById("sk-toggle").textContent = skPlaying ? "השהה" : "נגן";
+    }
+    document.getElementById("sk-toggle").addEventListener("click", async () => {
+      if (!useNativePlayback()) return;
+      try { const st = skPlaying ? await nativePlayer().pause() : await nativePlayer().resume(); skPlaying = !!(st && st.playing); } catch (_) {}
+      skNowUpdate(); if (tab === "sketches") renderSketches();
+    });
+    function skOnNativeState(s) {
+      const vid = String(s.stationId).slice(4);
+      const it = SK && SK.items.find(i => i.id === vid);
+      skCurrent = it || { id: vid, title: s.nameHe || "מערכון", folder: "" };
+      skPlaying = !!s.playing;
+      if (s.error) setStatus(s.error, true);
+      if (tab === "sketches") renderSketches(); else skNowUpdate();
+    }
+    window.__sketchTest = { skFmt, skLoad: () => SK };
+    // ===================== end v2.14 Sketches =====================
 
     ensureNativeListener();
     syncNativeFavorites(getFavs());
