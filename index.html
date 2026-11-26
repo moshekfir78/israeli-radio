@@ -830,9 +830,38 @@
     .pod-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .pod-art.small { width: 52px; height: 52px; border-radius: 10px; font-size: 1rem; }
     .pod-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-    .pod-card { display: flex; gap: 12px; align-items: center; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); }
+    .pod-card { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); }
     .pod-card .t { font-weight: 700; color: var(--text); line-height: 1.3; }
     .pod-card .s { color: var(--muted); font-size: 0.82rem; margin-top: 2px; }
+    .pod-card .desc {
+      color: var(--muted);
+      font-size: 0.82rem;
+      line-height: 1.4;
+      margin-top: 6px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .pod-ep-desc { color: var(--muted); font-size: 0.92rem; line-height: 1.5; margin: 8px 0 0; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+    .pod-search-box { margin: 4px 0 14px; }
+    .pod-search-box input {
+      width: 100%;
+      min-height: 48px;
+      padding: 12px 16px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      font: inherit;
+      background: #fff;
+    }
+    .pod-search-box input:focus {
+      outline: none;
+      border-color: rgba(255,107,74,0.55);
+      box-shadow: 0 0 0 3px rgba(255,107,74,0.18);
+    }
+    .pod-featured-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+    .pod-featured-head h2 { margin: 0; }
     .pod-card .acts { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
     .pod-card .acts .pod-btn { min-height: 36px; padding: 6px 12px; font-size: 0.86rem; }
     .pod-card.playing { border-color: rgba(255,107,74,0.55); box-shadow: 0 0 0 2px rgba(255,107,74,0.15); }
@@ -944,12 +973,17 @@
       </div>
 
       <div id="pod-main">
+        <div class="pod-search-box">
+          <label class="visually-hidden" for="pod-search">חיפוש פודקאסטים</label>
+          <input id="pod-search" type="search" placeholder="חיפוש לפי שם, מגיש או תיאור…" autocomplete="off" enterkeyhint="search" />
+        </div>
         <div class="pod-section" id="pod-reco"></div>
+        <div class="pod-section" id="pod-featured"></div>
         <div class="pod-section">
           <h2>הפודקאסטים שלי</h2>
           <p class="pod-hint">רק הפודקאסטים שברשימה הזו מופיעים ברכב (Android Auto), תחת "פודקאסטים". את ההוספה עושים כאן, באתר במחשב או באפליקציה בטלפון. ברכב אין חיפוש ואין הוספה.</p>
           <div class="pod-grid" id="pod-library"></div>
-          <p class="pod-msg" id="pod-empty" hidden>עדיין אין פודקאסטים בספרייה. אפשר להוסיף מהרשימה המומלצת למטה, או להדביק כתובת RSS.</p>
+          <p class="pod-msg" id="pod-empty" hidden>עדיין אין פודקאסטים בספרייה. אפשר להוסיף מהרשימה המומלצת, או להדביק כתובת RSS.</p>
         </div>
 
         <div class="pod-section">
@@ -987,8 +1021,8 @@
         </div>
 
         <div class="pod-section">
-          <button type="button" class="pod-toggle" id="pod-all-toggle" aria-expanded="false">כל הפודקאסטים המומלצים</button>
-          <p class="pod-hint">כל הפידים נבדקו ומחזירים פרקים. לחיצה על "הוספה" מכניסה את הפודקאסט לספרייה.</p>
+          <button type="button" class="pod-toggle" id="pod-all-toggle" aria-expanded="false">כל הפודקאסטים בקטלוג</button>
+          <p class="pod-hint" id="pod-catalog-hint">קטלוג פודקאסטים בעברית מגופים כמו כאן, גל״צ, 103fm, תחנות, אוניברסיטאות ועצמאיים. לחיצה על "הוספה" מכניסה את הפודקאסט לספרייה. חלק מהפידים נפתחים מצוין בדפדפן; אם פיד חסום בדפדפן, אפשר בכל זאת להוסיף אותו ולהאזין באפליקציה.</p>
           <div id="pod-catalog"></div>
         </div>
       </div>
@@ -2234,10 +2268,25 @@
       });
     });
 
+    function setPodQuery(v, from) {
+      query = v;
+      if (from !== "header" && searchInput && searchInput.value !== v) searchInput.value = v;
+      const ps = document.getElementById("pod-search");
+      if (from !== "pod" && ps && ps.value !== v) ps.value = v;
+    }
     searchInput.addEventListener("input", () => {
-      query = searchInput.value;
+      setPodQuery(searchInput.value, "header");
       render();
     });
+    (function () {
+      const ps = document.getElementById("pod-search");
+      if (!ps) return;
+      ps.addEventListener("input", () => {
+        setPodQuery(ps.value, "pod");
+        if (tab === "podcasts") renderPodcasts();
+        else render();
+      });
+    })();
 
 
     async function openAudioOutputDevices() {
@@ -2736,7 +2785,7 @@
       const atom = root && root.localName === "feed";
       if (!root || (!atom && root.localName !== "rss" && !/rdf/i.test(root.localName))) throw new Error("not-feed");
       const ch = atom ? root : (podChild(root, ["channel"]) || root);
-      const feed = { url, title: podText(ch, ["title"]), author: podText(ch, ["itunes:author", "author"]), image: "", episodes: [] };
+      const feed = { url, title: podText(ch, ["title"]), author: podText(ch, ["itunes:author", "author"]), image: "", desc: podText(ch, ["itunes:summary", "description", "itunes:subtitle"]), episodes: [] };
       const iimg = podChild(ch, ["itunes:image"]);
       if (iimg) feed.image = iimg.getAttribute("href") || "";
       if (!feed.image) { const im = podChild(ch, ["image"]); if (im) feed.image = podText(im, ["url"]); }
@@ -2948,11 +2997,12 @@
     let podPreviewFeed = null;
     let podEpShown = POD_EP_PAGE;
 
-    const POD_GROUP_PAGE = 12;
+    const POD_GROUP_PAGE = 24;
+    const POD_FEATURED_PAGE = 24;
     const podGroupShown = {};
     let podCatalogLoading = true;
     function loadPodcastCatalog() {
-      return fetch("podcasts-catalog.json?v=215", { cache: "no-cache" })
+      return fetch("podcasts-catalog.json?v=216", { cache: "no-cache" })
         .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
         .then(list => {
           if (!Array.isArray(list) || !list.length) return;
@@ -2973,6 +3023,8 @@
       const em = document.getElementById("empty-state"); if (on && em) em.hidden = true;
       document.querySelectorAll("#btn-restore, #btn-add").forEach(b => { b.style.display = on ? "none" : ""; });
       searchInput.placeholder = on ? "חיפוש מתוך אלפי פודקאסטים בעברית..." : "חיפוש תחנה...";
+      const ps = document.getElementById("pod-search");
+      if (ps && on) ps.value = query || "";
     }
 
     function renderPodcasts() {
@@ -2980,7 +3032,8 @@
       if (podOpenUrl) { podMain.hidden = true; podEpBox.hidden = false; renderPodEpisodes(); return; }
       podMain.hidden = false; podEpBox.hidden = true;
       const q = (query || "").trim().toLowerCase();
-      const match = (p) => !q || (p.title || "").toLowerCase().includes(q) || (p.author || "").toLowerCase().includes(q);
+      const match = (p) => podMatchesQuery(p, q);
+      renderPodFeatured(q);
       // library
       const libBox = document.getElementById("pod-library");
       const lib = getPodLib();
@@ -3014,8 +3067,10 @@
       const cat = document.getElementById("pod-catalog");
       const allOpen = podShowAll || !!q || !getPodPrefs();
       const tog = document.getElementById("pod-all-toggle");
-      tog.textContent = (allOpen ? "▾ " : "▸ ") + `כל הפודקאסטים בקטלוג (${PODCAST_CATALOG.length})`;
+      tog.textContent = (allOpen ? "▾ " : "▸ ") + `כל הפודקאסטים בקטלוג (${PODCAST_CATALOG.length.toLocaleString("he-IL")})`;
       tog.setAttribute("aria-expanded", allOpen ? "true" : "false");
+      const hint = document.getElementById("pod-catalog-hint");
+      if (hint) hint.textContent = `בקטלוג יש ${PODCAST_CATALOG.length.toLocaleString("he-IL")} פודקאסטים בעברית מגופים כמו כאן, גל״צ, 103fm, תחנות, אוניברסיטאות ועצמאיים. לחיצה על "הוספה" מכניסה את הפודקאסט לספרייה. חלק מהפידים נפתחים מצוין בדפדפן; אם פיד חסום בדפדפן, אפשר בכל זאת להוסיף אותו ולהאזין באפליקציה.`;
       cat.hidden = !allOpen;
       cat.innerHTML = "";
       if (!allOpen) return;
@@ -3036,7 +3091,7 @@
       });
       const names = [...groups.keys()].sort((a, b) => ord(a) - ord(b) || a.localeCompare(b, "he"));
       names.forEach(g => {
-        const items = groups.get(g);
+        const items = groups.get(g).slice().sort(podPopSort);
         const h = document.createElement("div");
         h.className = "pod-group";
         h.textContent = g + " (" + items.length + ")";
@@ -3065,9 +3120,10 @@
       podArt(art, p.image, p.title, true);
       const txt = document.createElement("div");
       txt.style.flex = "1";
-      txt.innerHTML = '<div class="t"></div><div class="s"></div><div class="why" hidden></div><div class="acts"></div>';
+      txt.innerHTML = '<div class="t"></div><div class="s"></div><div class="desc" hidden></div><div class="why" hidden></div><div class="acts"></div>';
       txt.querySelector(".t").textContent = p.title;
       txt.querySelector(".s").textContent = p.author;
+      if (p.desc) { const d = txt.querySelector(".desc"); d.hidden = false; d.textContent = p.desc; }
       if (reason) { const w = txt.querySelector(".why"); w.hidden = false; w.textContent = reason; }
       const acts = txt.querySelector(".acts");
       const subbed = podIsSubscribed(p.url);
@@ -3097,6 +3153,7 @@
       const lib = getPodLib().find(p => podKey(p.url) === podKey(url));
       const cur = PODCAST_CATALOG.find(p => podKey(p.url) === podKey(url));
       const meta = lib || cur || { url, title: "", image: "" };
+      if (cur && cur.desc && !meta.desc) meta.desc = cur.desc;
       podEpBox.innerHTML = "";
       const back = document.createElement("div");
       back.className = "pod-backbar";
@@ -3113,6 +3170,11 @@
       ht.querySelector("h2").textContent = meta.title || url;
       const status = ht.querySelector(".pod-msg");
       status.textContent = "טוען פרקים...";
+      const descEl = document.createElement("p");
+      descEl.className = "pod-ep-desc";
+      descEl.hidden = !meta.desc;
+      if (meta.desc) descEl.textContent = meta.desc;
+      ht.insertBefore(descEl, ht.querySelector(".acts"));
       const acts = ht.querySelector(".acts");
       const subBtn = () => podIsSubscribed(url)
         ? podBtn("הסרה מהספרייה", "danger", () => { podUnsubscribe(url); renderPodEpisodes(); })
@@ -3136,6 +3198,7 @@
       if (feed.image && !meta.image) podArt(art, feed.image, meta.title || feed.title);
       if (lib && feed.image && lib.image !== feed.image) podSubscribe({ url, title: lib.title || feed.title, image: feed.image, author: lib.author || feed.author });
       if (!meta.title) ht.querySelector("h2").textContent = feed.title;
+      if (feed.desc && descEl && !descEl.textContent) { descEl.textContent = feed.desc; descEl.hidden = false; }
       const eps = feed.episodes || [];
       status.textContent = eps.length ? `${eps.length}${feed.total > eps.length ? "+" : ""} פרקים · ${feed.author || ""}`.replace(/ · $/, "") : "אין פרקים עם קובץ שמע בפיד הזה.";
       const pos = podPositions();
@@ -3520,6 +3583,47 @@
       return items.slice(0, -1).join(", ") + " ו" + items[items.length - 1];
     }
     /** Topic overlap +10 each; length +3 exact / +1 neighbouring bucket; style +2. */
+    function podMatchesQuery(p, q) {
+      if (!q) return true;
+      const blob = ((p.title || "") + " " + (p.author || "") + " " + (p.desc || "")).toLowerCase();
+      return blob.includes(q);
+    }
+    function podPopSort(a, b) {
+      return (b.pop || 0) - (a.pop || 0) || (a.popRank || 9999) - (b.popRank || 9999) || (a.title || "").localeCompare(b.title || "", "he");
+    }
+    let podFeaturedShown = 0;
+    function renderPodFeatured(q) {
+      const box = document.getElementById("pod-featured");
+      if (!box) return;
+      box.innerHTML = "";
+      const items = PODCAST_CATALOG.filter(p => p.pop && podMatchesQuery(p, q)).sort(podPopSort);
+      if (!items.length) { box.hidden = true; return; }
+      box.hidden = false;
+      const head = document.createElement("div");
+      head.className = "pod-featured-head";
+      const h = document.createElement("h2");
+      h.textContent = "הכי מוכרים ומומלצים";
+      const sum = document.createElement("div");
+      sum.className = "pod-hint";
+      sum.style.margin = "0";
+      sum.textContent = "תוכניות מוכרות בעברית — כאן, גל״צ, 103fm ועצמאיים ידועים. לחיצה על הוספה מכניסה לספרייה.";
+      const t = document.createElement("div"); t.style.flex = "1"; t.append(h, sum);
+      head.appendChild(t);
+      box.appendChild(head);
+      const shown = podFeaturedShown || (q ? Math.min(40, items.length) : POD_FEATURED_PAGE);
+      const grid = document.createElement("div");
+      grid.className = "pod-grid";
+      items.slice(0, shown).forEach(p => grid.appendChild(podCatalogCard(p)));
+      box.appendChild(grid);
+      if (items.length > shown) {
+        const more = podBtn("הצג עוד (" + (items.length - shown) + ")", "", () => {
+          podFeaturedShown = shown + 36;
+          renderPodcasts();
+        });
+        more.style.margin = "8px 0 0";
+        box.appendChild(more);
+      }
+    }
     function podScore(p, prefs) {
       const hits = (p.topics || []).filter(t => prefs.topics.includes(t));
       let score = hits.length * 10;
@@ -3528,6 +3632,9 @@
       else if (prefs.length !== "any" && p.len && Math.abs(POD_LEN_ORDER.indexOf(p.len) - POD_LEN_ORDER.indexOf(prefs.length)) === 1) score += 1;
       const styleMatch = prefs.style !== "any" && (p.style || []).includes(prefs.style);
       if (styleMatch) score += 2;
+      if (p.pop) score += 12;
+      const topics = p.topics || [];
+      if (!p.pop && topics.length === 1 && topics[0] === "culture") score -= 4;
       return { score, hits, lenMatch, styleMatch };
     }
     /**
@@ -3548,7 +3655,7 @@
         const reason = bits.length ? "מתאים לך בגלל " + podJoinHe(bits) : "הכי קרוב להעדפות שלך";
         scored.push({ p, i, score: s.score, hits: s.hits.length, reason });
       });
-      scored.sort((a, b) => b.score - a.score || a.i - b.i);
+      scored.sort((a, b) => b.score - a.score || (b.p.pop || 0) - (a.p.pop || 0) || (a.p.popRank || 9999) - (b.p.popRank || 9999) || (a.p.title || "").localeCompare(b.p.title || "", "he"));
       const exactList = scored.filter(x => x.hits > 0);
       if (exactList.length) return { items: exactList.slice(0, POD_RECO_MAX), exact: true, skipped };
       return { items: scored.slice(0, POD_RECO_FALLBACK), exact: false, skipped };
