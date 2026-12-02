@@ -1135,6 +1135,8 @@
       { id: "galey-israel", category: "news", logo: "logos/galey-israel.png", nameHe: "גלי ישראל", nameEn: "Galey Israel", streamUrl: "https://cdn.cybercdn.live/Galei_Israel/Live/icecast.audio", genre: "חדשות", shortDesc: "חדשות ואקטואליה ימנית", longDesc: "גלי ישראל — חדשות, פרשנות ותוכניות אקטואליה." },
       { id: "i24", category: "news", logo: "logos/i24.png", nameHe: "i24NEWS רדיו", nameEn: "i24NEWS Hebrew Radio", streamUrl: "https://i24newshebrewradio-cdn.encoders.immergo.tv/master.m3u8", genre: "חדשות", shortDesc: "חדשות בעברית 24/7", longDesc: "i24NEWS רדיו — שידורי חדשות בעברית מסביב לשעון." },
       { id: "channel14", category: "tv", logo: "logos/channel14.png", nameHe: "ערוץ 14", nameEn: "Channel 14 / Now 14", streamUrl: "https://r.il.cdn-redge.media/livehls/oil/ch14/live/ch14/live.livx/playlist.m3u8", genre: "חדשות", shortDesc: "חדשות ותוכן מערוץ 14", longDesc: "שידור אודיו מערוץ 14 — חדשות, אקטואליה ותוכניות אולפן." },
+      { id: "channel12", category: "tv", logo: "logos/channel12.png", nameHe: "ערוץ 12", nameEn: "Channel 12 / Keshet 12", streamUrl: "https://mako-streaming.akamaized.net/stream/hls/live/20000821/k12rh/index.m3u8", streamResolver: "mako", lowRes: true, genre: "חדשות", shortDesc: "חדשות ותוכן מערוץ 12", longDesc: "שידור אודיו מערוץ 12 (קשת) — מהדורות חדשות, אקטואליה ותוכניות. השידור מגיע מ־mako ועשוי להיות מוגבל לישראל." },
+      { id: "channel16", category: "tv", logo: "logos/channel16.png", nameHe: "ערוץ 16", nameEn: "Channel 16", streamUrl: "https://ch16israel-cdn.encoders.immergo.tv/master.m3u8", lowRes: true, genre: "חדשות", shortDesc: "חדשות ותוכן מערוץ 16", longDesc: "שידור אודיו מערוץ 16 — מהדורת החדשות של יעקב אילון, אקטואליה, בידור ותוכניות מקור." },
       { id: "kan11", category: "tv", logo: "logos/kan11.png", nameHe: "כאן 11", nameEn: "Kan 11", streamUrl: "https://kancdn.medonecdn.net/livehls/oil/kancdn-live/live/kan11/live.livx/playlist.m3u8", genre: "טלוויזיה", shortDesc: "אודיו משידורי כאן 11", longDesc: "ערוץ הטלוויזיה הציבורי כאן 11 — האזנה לאודיו השידור החי." },
       { id: "reshet13", category: "tv", logo: "logos/reshet13.png", nameHe: "רשת 13", nameEn: "Reshet 13", streamUrl: "https://d2xg1g9o5vns8m.cloudfront.net/out/v1/0855d703f7d5436fae6a9c7ce8ca5075/index.m3u8", genre: "טלוויזיה", shortDesc: "אודיו משידורי רשת 13", longDesc: "רשת 13 — האזנה לאודיו השידור החי של הערוץ." },
       { id: "kol-hai", category: "jewish", logo: "logos/kol-hai.png", nameHe: "קול חי", nameEn: "Kol Chai", streamUrl: "https://live.kcm.fm/live-new", genre: "דתי", shortDesc: "רדיו דתי־חרדי", longDesc: "קול חי — חדשות, הלכה ותוכניות לקהילה הדתית והחרדית." },
@@ -1353,7 +1355,22 @@
       await audio.play();
     }
 
-    async function playHls(url, myEpoch) {
+    // Some live TV feeds need a short-lived ticket fetched from the broadcaster's public
+    // endpoint at play time (Akamai hdnea). Returns the playable URL for a station.
+    async function resolveStreamUrl(station) {
+      if (!station || station.streamResolver !== "mako") return station.streamUrl;
+      const u = new URL(station.streamUrl);
+      const r = await fetch(
+        "https://mass.mako.co.il/ClicksStatistics/entitlementsServicesV2.jsp?et=ngt&rv=AKAMAI&lp=" +
+          encodeURIComponent(u.pathname), { cache: "no-store" });
+      if (!r.ok) throw new Error("ticket http " + r.status);
+      const j = await r.json();
+      const t = j && j.tickets && j.tickets[0] && j.tickets[0].ticket;
+      if (!t) throw new Error("no ticket");
+      return station.streamUrl + (station.streamUrl.indexOf("?") >= 0 ? "&" : "?") + t;
+    }
+
+    async function playHls(url, myEpoch, opts) {
       usingHls = true;
       video.crossOrigin = "anonymous";
       syncVolume();
@@ -1387,6 +1404,8 @@
           hlsPlayer.loadSource(url);
           hlsPlayer.attachMedia(video);
         });
+        // TV feed used as radio: the picture is hidden, so stay on the lowest-bitrate rendition.
+        if (opts && opts.lowRes) { try { hlsPlayer.currentLevel = 0; } catch (_) {} }
         if (myEpoch !== mediaEpoch) return;
         attachHlsRecovery(hlsPlayer, myEpoch);
         await video.play();
@@ -1505,7 +1524,7 @@
       }, 12000);
       try {
         if (isHlsUrl(station.streamUrl)) {
-          await playHls(station.streamUrl, myEpoch); // fresh hls.js instance
+          await playHls(await resolveStreamUrl(station), myEpoch, station); // fresh hls.js instance
         } else {
           await playProgressive(withCacheBuster(station.streamUrl), myEpoch);
         }
@@ -1942,10 +1961,11 @@
         stopMedia(); // ensure WebView audio is silent
         const token = ++loadToken;
         try {
-          const pl = (playView ? filteredStations(playView) : []);
+          const pl = (playView ? filteredStations(playView) : []).filter(s => !s.streamResolver);
+          const nativeUrl = await resolveStreamUrl(station);
           await np.play({
             stationId: station.id,
-            url: station.streamUrl,
+            url: nativeUrl,
             nameHe: station.nameHe,
             playlist: pl.some(s => s.id === station.id)
               ? pl.map(s => ({ id: s.id, url: s.streamUrl, nameHe: s.nameHe }))
@@ -2023,7 +2043,7 @@
 
       try {
         if (isHlsUrl(station.streamUrl)) {
-          await playHls(station.streamUrl, myEpoch);
+          await playHls(await resolveStreamUrl(station), myEpoch, station);
         } else {
           await playProgressive(station.streamUrl, myEpoch);
         }
