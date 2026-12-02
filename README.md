@@ -11,10 +11,10 @@ python3 -m http.server 8765
 
 פתחו בדפדפן: http://127.0.0.1:8765/
 
-## Android (Capacitor) + Android Auto — v2.4
+## Android (Capacitor) + Android Auto — v2.17
 
 APK: `israeli-radio.apk` / `רדיו-ישראלי.apk`  
-package `com.israeli.radio`, **versionCode 15 / versionName 2.4**.
+package `com.israeli.radio`, **versionCode 26 / versionName 2.17**.
 
 ### Media מול Apps — חשוב מאוד
 
